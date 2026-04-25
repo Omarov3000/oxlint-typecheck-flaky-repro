@@ -1,56 +1,81 @@
-# oxlint --type-check: suppression comments ignored + non-determinism on real codebases
+# oxlint --type-check: two bugs in `no-unnecessary-type-assertion`
 
 ## Versions
-- oxlint 1.61.0
-- oxlint-tsgolint 0.21.1
-- typescript 5.9.3
-- macOS 26 (Darwin 25.0.0), bun 1.3.13
+- oxlint **1.61.0**
+- oxlint-tsgolint **0.21.1**
+- typescript **5.9.3**
+- bun **1.3.13**, macOS 26 (Darwin 25.0.0)
 
-## Bug 1 (reproduced here): suppression comments are ignored
-
-The `typescript-eslint(no-unnecessary-type-assertion)` rule is delivered via tsgolint when `--type-check` is enabled. None of the standard `oxlint-disable-next-line` comments suppress it.
+## Run
 
 ```sh
 bun install
-bun run lint
+bun run lint     # always exits 1 (Bug 1)
+bun run repro    # 20 sequential lint runs
 ```
 
-Always exits 1 with:
+---
 
-```
-typescript-eslint(no-unnecessary-type-assertion): This assertion is unnecessary...
-   ,-[src/schema/table.ts:19:7]
-16 |         // oxlint-disable-next-line no-unnecessary-type-assertion -- false positive
-17 | ,->     const dataToInsert = this.make(
-18 | |         data as unknown,
-19 | |->     ) as SelectableForCols<TSelfCols>
-```
+## Bug 1: suppression comments are completely ignored — REPRODUCED HERE
 
-Above the offending line, three suppression comments are present (one per attempted plugin prefix). Oxlint honors none:
+`oxlint --type-aware --type-check` emits `typescript-eslint(no-unnecessary-type-assertion)` against `src/schema/table.ts:19`. We try to suppress with a comment. None of the three standard forms work:
 
 ```ts
 // oxlint-disable-next-line typescript/no-unnecessary-type-assertion -- false positive
 // oxlint-disable-next-line typescript-eslint/no-unnecessary-type-assertion -- false positive
 // oxlint-disable-next-line no-unnecessary-type-assertion -- false positive
+const dataToInsert = this.make(
+  data as unknown,
+) as SelectableForCols<TSelfCols>
 ```
 
-(The cast itself IS unnecessary in this minimal repro per tsc — that's fine. The bug is that there is no working escape hatch for cases where it ISN'T unnecessary, which exist in larger codebases.)
+All three are present immediately above the offending line. Lint still fails. 20/20 sequential `bun run lint` invocations: every one reports `Found 1 warning`.
 
-## Bug 2 (NOT reproduced minimally — described): same rule is non-deterministic at scale
+Hypothesis: tsgolint-emitted diagnostics use a source/identifier that the standard oxlint suppression scanner does not match. There is no documented escape hatch.
 
-In a real TS monorepo (one package: ~50 .ts files, generic types nested 3-4 levels, cross-file imports going through 5+ files), the same `no-unnecessary-type-assertion` warning fires **intermittently** on identical code:
+(In this simplified repro the cast really IS unnecessary in tsc's view — that's fine, the bug is about suppression. In a slightly different generic shape from the same ORM, removing the cast yields tsc error TS2322 yet lint still fires here too.)
 
-- 20 sequential `oxlint --type-aware --type-check --deny-warnings` invocations report the warning ~20-30% of the time
-- 70-80% pass clean
-- Same source, same args, same machine, no edits between runs
-- `--threads=1` does NOT eliminate it (so not internal worker race)
-- 3 parallel invocations amplify failure rate to ~30%
-- Removing `--type-check` eliminates the warning entirely (rule isn't evaluated under that mode)
+---
 
-### Why this matters
-A CI/pre-commit pipeline that runs `oxlint --type-check --deny-warnings` will fail randomly on identical commits. Devs learn to retry until it passes. Real regressions become indistinguishable from noise.
+## Bug 2: same rule fires non-deterministically on real codebases — DESCRIBED ONLY
 
-We tried but could not produce a small standalone repro for Bug 2 within reasonable time — the larger codebase has many internal package deps. We suspect it's the same root cause as Bug 1 amplified by some cache/resolution-order non-determinism in tsgolint when the type graph crosses a size threshold.
+We could not reduce this synthetically within reasonable time. In a real TS monorepo (`@w/orm` package, ~30 .ts files, generic depth 3-4, cross-package `@w/schema`/`@w/tel`/`@w/utils` imports) the same `no-unnecessary-type-assertion` warning fires intermittently:
+
+- 30 sequential `bunx oxlint src --type-aware --type-check --deny-warnings` invocations: **4/30 (~13%) report 1 warning, 26/30 pass clean**.
+- Same source, no edits between runs, single process (no parallelism).
+- `--threads=1`: still flakes.
+- Removing `--type-check`: warning never appears (confirms tsgolint origin).
+- 3 parallel invocations: ~30% failure rate (parallelism amplifies but does NOT cause).
+
+Why this is dangerous: a CI / pre-commit configured with `oxlint --type-check --deny-warnings` will fail randomly on identical commits. Devs learn to retry until pass — masking real regressions.
+
+### What we tried
+
+To reduce it, we built progressively larger synthetic cases:
+
+- 3 files with the cast pattern → stable false positive (Bug 1), no flake
+- 5 files including `BaseTable`/`Table` extending hierarchy → no flake
+- 50, 200 generated table-definition files → no flake
+- Adding workspace deps with branded generic types (`Tel`, `ObjectSchema`, `ShallowPrettify`) → no flake
+- Mirroring the real `insert()` body line-for-line (security, encoding, debug params, conditional clause) → no flake
+
+The flake only appears in the actual large codebase. We suspect a tsgolint cache or resolution-order non-determinism that needs a specific combination of:
+- deeper cross-package generic chains
+- some specific re-export pattern
+- type-graph size beyond what we synthesized
+
+If you'd like to attempt to reproduce against the real codebase, source is at: https://github.com/Omarov3000/easy — package `libs/platform/infra/orm`. Run from that dir:
+
+```sh
+for i in $(seq 1 30); do
+  out=$(bunx oxlint src --type-aware --type-check --deny-warnings 2>&1)
+  echo "$out" | grep -oE "Found [0-9]+ warning" | grep -oE "[0-9]+"
+done | sort | uniq -c
+```
+
+Expected: ~4/30 report `1`, rest report `0` (or empty).
+
+---
 
 ## Related
 
@@ -58,10 +83,4 @@ We tried but could not produce a small standalone repro for Bug 2 within reasona
 - https://github.com/oxc-project/oxc/issues/20682 (CLOSED) — same rule, generic functions with default type parameters
 - https://github.com/oxc-project/oxc/issues/20043 (OPEN) — disable comments ignored under lint-staged with many files
 
-## Run
-
-```sh
-bun install
-bun run lint        # always fails — Bug 1
-bun run repro       # 20 sequential invocations
-```
+The two CLOSED issues addressed *content* of false positives. Neither addresses (a) suppression-ignored, nor (b) non-determinism.
