@@ -1,0 +1,11 @@
+{
+  "name": "@repro/orm",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "lint": "oxlint src --type-aware --type-check --deny-warnings",
+    "repro": "for i in $(seq 1 50); do out=$(bunx oxlint src --type-aware --type-check --deny-warnings 2>&1); n=$(echo \"$out\" | grep -oE 'Found [0-9]+ warning' | grep -oE '[0-9]+'); echo \"${n:-0}\"; done | sort | uniq -c"
+  }
+}

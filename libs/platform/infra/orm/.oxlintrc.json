@@ -1,0 +1,8 @@
+{
+  "plugins": ["typescript"],
+  "rules": {
+    "typescript/no-unnecessary-type-assertion": "warn",
+    "no-unused-vars": "off",
+    "typescript/no-unused-vars": "off"
+  }
+}

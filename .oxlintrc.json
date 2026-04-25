@@ -1,9 +1,0 @@
-{
-  "plugins": ["typescript"],
-  "categories": {
-    "correctness": "error"
-  },
-  "rules": {
-    "typescript/no-unnecessary-type-assertion": "warn"
-  }
-}

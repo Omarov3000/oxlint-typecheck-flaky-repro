@@ -8,6 +8,5 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "lib": ["ESNext"]
-  },
-  "include": ["src/**/*"]
+  }
 }
