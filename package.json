@@ -1,0 +1,15 @@
+{
+  "name": "oxlint-typecheck-flaky-repro",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "oxlint src --type-aware --type-check --deny-warnings",
+    "repro": "for i in $(seq 1 20); do bun run lint > /tmp/oxlint-run-$i.log 2>&1; printf '%s ' \"run $i:\"; if [ -s /tmp/oxlint-run-$i.log ] && grep -q 'warning' /tmp/oxlint-run-$i.log; then printf 'FLAKE\\n'; else printf 'pass\\n'; fi; done"
+  },
+  "devDependencies": {
+    "oxlint": "1.61.0",
+    "oxlint-tsgolint": "0.21.1",
+    "typescript": "^5.6.0"
+  }
+}
